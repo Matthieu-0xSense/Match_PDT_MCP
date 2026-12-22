@@ -246,6 +246,7 @@ add_custom_error(
 **`build_project` details:**
 - It opens a PDT window, presses the real button on the Build tab through Windows UI Automation (`pdt_build.ps1`), saves if the build incremented the version, and closes that window. It needs a logged-in desktop session. Leave the window alone while it runs.
 - PDT applies its own licence, ECU and validation checks. The two other routes are not usable: the headless command line needs a licence feature normal licences do not have, and `PDT_x.exe build <hdb>` fails in 2.12.102 with a cross-thread exception.
+- Settings and output folders are remembered while the `.hdb` is unchanged, so repeat builds skip the ~25 s helper start.
 - Any dialog PDT opens stops the build; its text is returned and the project is not saved.
 - **Output folders are absolute paths stored in the `.hdb`.** Building a copy of a project writes into the original project's folders. The result lists the folders and notes when they are outside the project.
 

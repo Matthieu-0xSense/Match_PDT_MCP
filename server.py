@@ -1564,8 +1564,8 @@ def set_software_version(
 def get_build_settings() -> str:
     """Get PDT's code generation settings and the folders a build writes to."""
     try:
-        from helper_v2 import call as helper_v2_call
-        result = helper_v2_call("get_build_config")
+        import pdt_build
+        result = pdt_build.settings()
     except Exception as e:
         return f"Error: {e}"
     lines = ["**Build settings**", *_fmt_build_config(result["config"]), "**Output folders**"]

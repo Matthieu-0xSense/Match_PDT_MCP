@@ -112,7 +112,7 @@ def stderr_tail(n: int = 40) -> str:
     return "\n".join(list(_STDERR_TAIL)[-n:])
 
 
-def _file_sig(path: str) -> tuple | None:
+def file_sig(path: str) -> tuple | None:
     try:
         st = os.stat(path)
         return (os.path.abspath(path), st.st_mtime_ns, st.st_size)
@@ -129,7 +129,7 @@ def _ensure(hdb_path: str, pdt_dir: str) -> subprocess.Popen:
     global _PROC, _HDB_SIG
     with _LOCK:
         alive = _PROC is not None and _PROC.poll() is None
-        current = _file_sig(hdb_path)
+        current = file_sig(hdb_path)
         if alive and _HDB_SIG != current:
             print(f"[helper_v2] {hdb_path} changed on disk since the helper loaded it; "
                   f"restarting so it does not save stale state over those changes",
@@ -138,7 +138,7 @@ def _ensure(hdb_path: str, pdt_dir: str) -> subprocess.Popen:
             alive = False
         if not alive:
             _PROC = _start(hdb_path, pdt_dir)
-            _HDB_SIG = _file_sig(hdb_path)
+            _HDB_SIG = file_sig(hdb_path)
             atexit.register(_shutdown)
         return _PROC
 
@@ -229,7 +229,7 @@ def call(method: str, params: dict[str, Any] | None = None,
             raise box["err"]
         line = box["line"]
         # The helper may have just saved: adopt the new on-disk state as "ours".
-        _HDB_SIG = _file_sig(hdb_path)
+        _HDB_SIG = file_sig(hdb_path)
     try:
         resp = json.loads(line)
     except json.JSONDecodeError as e:

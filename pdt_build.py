@@ -14,6 +14,17 @@ from parser import HDB_PATH, _resolve_pdt_dir, clear_cache
 
 MODES = ("project", "all_ecus", "service_files")
 _SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdt_build.ps1")
+# (file signature, settings). Reading them may start the helper, which takes ~25 s.
+_cache: tuple | None = None
+
+
+def settings() -> dict:
+    """Build settings and output folders, reused while the .hdb is unchanged."""
+    global _cache
+    sig = helper_v2.file_sig(HDB_PATH)
+    if sig is None or _cache is None or _cache[0] != sig:
+        _cache = (sig, helper_v2.call("get_build_config"))
+    return _cache[1]
 
 
 def _written_since(folder: str, start: float) -> list[str]:
@@ -44,6 +55,7 @@ def _generated_version(files: list[str]) -> str | None:
 
 
 def build(mode: str, timeout: int) -> str:
+    global _cache
     if mode not in MODES:
         return f"Invalid mode '{mode}'. Must be one of: {', '.join(MODES)}"
     if not HDB_PATH:
@@ -53,10 +65,10 @@ def build(mode: str, timeout: int) -> str:
     if len(exes) != 1:
         return f"Error: expected one PDT*.exe in {pdt_dir}, found {len(exes)}"
 
-    settings = helper_v2.call("get_build_config")
+    current = settings()
     # PDT increments the version in memory; unsaved, the generated code would carry a
     # version the project file does not know. Service file builds do not increment it.
-    save = settings["config"]["increment_version_on_build"] and mode != "service_files"
+    save = current["config"]["increment_version_on_build"] and mode != "service_files"
     # PDT is about to own the file.
     helper_v2.invalidate("build")
 
@@ -73,9 +85,12 @@ def build(mode: str, timeout: int) -> str:
     if not lines:
         return f"Error: build script failed:\n{done.stderr.strip()[-1500:]}"
     result = json.loads(lines[-1])
+    if result["status"] == "ok" and result["saved"]:
+        # That save only changed the version, so the settings still hold.
+        _cache = (helper_v2.file_sig(HDB_PATH), current)
 
-    folders = {f"{p['ecu']} code": p["code"] for p in settings["ecu_paths"]}
-    folders["Service files"] = settings["output_path"]
+    folders = {f"{p['ecu']} code": p["code"] for p in current["ecu_paths"]}
+    folders["Service files"] = current["output_path"]
     written = {label: _written_since(path, start) for label, path in folders.items() if path}
     files = [f for group in written.values() for f in group]
 

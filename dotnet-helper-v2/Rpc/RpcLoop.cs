@@ -47,13 +47,33 @@ namespace MatchPdt.Helper.Rpc
                     continue;
                 }
 
-                var response = await _dispatcher.InvokeAsync(() => Dispatch(req)).Task.ConfigureAwait(false);
+                var response = await (await _dispatcher.InvokeAsync(() => DispatchAsync(req)).Task.ConfigureAwait(false))
+                    .ConfigureAwait(false);
                 WriteResponse(response);
 
                 if (req.Method == "shutdown") break;
             }
 
             _dispatcher.BeginInvokeShutdown(DispatcherPriority.Normal);
+        }
+
+        // Runs on the dispatcher thread. Awaited verbs need the dispatcher to keep
+        // pumping while they run; everything else is synchronous.
+        private async Task<RpcResponse> DispatchAsync(RpcRequest req)
+        {
+            try
+            {
+                return req.Method switch
+                {
+                    "validate_project" => await Services.BuildService.ValidateAsync(_host, req),
+                    _                  => Dispatch(req),
+                };
+            }
+            catch (Exception ex)
+            {
+                return RpcResponse.Fail(req.Id, RpcErrorCodes.InternalError,
+                    $"{ex.GetType().Name}: {ex.Message}");
+            }
         }
 
         // Runs on the dispatcher thread.
@@ -77,6 +97,10 @@ namespace MatchPdt.Helper.Rpc
                     "renumber_comm_ids"=> Services.DbVariableService.RenumberCommIds(_host, req),
                     "probe_var_members"=> Services.DbVariableService.ProbeVarMembers(_host, req),
                     "renumber_idx"     => Services.DbVariableService.RenumberIdx(_host, req),
+                    "get_versions"     => Services.BuildService.GetVersions(_host, req),
+                    "set_version"      => Services.BuildService.SetVersion(_host, req),
+                    "get_build_config" => Services.BuildService.GetConfig(_host, req),
+                    "set_build_config" => Services.BuildService.SetConfig(_host, req),
                     "probe_type"       => ProbeType(req),
                     "dump_block_types" => RpcResponse.Ok(req.Id, Services.ErrorService.DumpStandardBlockTypes()),
 

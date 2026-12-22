@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Autofac;
+using Hydac.MATCH.ACB.Contract;
 using Hydac.PDT.Business.Contracts.CodeBuilder.Details;
 using Hydac.PDT.PdtFramework;
 
@@ -497,6 +498,8 @@ namespace MatchPdt.Helper.Bootstrap
         /// <summary>Type-safe public resolve for types we reference directly.</summary>
         public T Resolve<T>() => ServiceLocator.Resolve<T>();
 
+        public static T Get<T>() => ServiceLocator.Resolve<T>();
+
         public void Dispose()
         {
             if (_disposed) return;
@@ -535,8 +538,11 @@ namespace MatchPdt.Helper.Bootstrap
         }
 
         public Version CurrentApplicationVersion { get; }
-        public Version CodeBuilderVersion { get; } = new Version(1, 0, 0, 0);
-        public Version CodeBuilderInterfaceVersion { get; } = new Version(1, 0, 0, 0);
+        // Real values, as in PDT's ApplicationVersionDetails: they reach the build log and
+        // the project log inside the .hdb.
+        public Version CodeBuilderVersion => ServiceLocator.Resolve<IAutoCodeBuilder>().Version;
+        public Version CodeBuilderInterfaceVersion =>
+            TryParse(ServiceLocator.Resolve<IAutoCodeBuilder>().GetItfVersionAsString().StatusMessage ?? "", new Version());
         public Version LastSupportedPdt { get; } = new Version(2, 0, 0, 0);
         public Version LastSupportedMatch { get; } = new Version(1, 0, 0, 0);
         public string LastSupportedRelease { get; } = "2.0";

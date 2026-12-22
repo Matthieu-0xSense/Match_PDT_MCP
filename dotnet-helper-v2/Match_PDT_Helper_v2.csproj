@@ -118,6 +118,26 @@
         <HintPath>$(PdtInstallDir)\Hydac.MATCH.HyML.Contract.dll</HintPath>
         <Private>false</Private>
       </Reference>
+      <Reference Include="Core">
+        <HintPath>$(PdtInstallDir)\Core.dll</HintPath>
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="Hydac.PDT.DataLayer.Interface">
+        <HintPath>$(PdtInstallDir)\Hydac.PDT.DataLayer.Interface.dll</HintPath>
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="DatabaseObjects">
+        <HintPath>$(PdtInstallDir)\DatabaseObjects.dll</HintPath>
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="Hydac.PDT.Validation.Contracts">
+        <HintPath>$(PdtInstallDir)\Hydac.PDT.Validation.Contracts.dll</HintPath>
+        <Private>false</Private>
+      </Reference>
+      <Reference Include="Hydac.MATCH.ACB">
+        <HintPath>$(PdtInstallDir)\Hydac.MATCH.ACB.dll</HintPath>
+        <Private>false</Private>
+      </Reference>
       <!-- Phase 4+: add Hydac.PDT.Database.Business as needed. -->
     </ItemGroup>
   </Target>

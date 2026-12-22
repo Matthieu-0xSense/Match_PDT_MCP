@@ -1,0 +1,105 @@
+"""Code generation through the PDT application (see pdt_build.ps1 for the why)."""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import subprocess
+import time
+
+import helper_v2
+from parser import HDB_PATH, _resolve_pdt_dir, clear_cache
+
+MODES = ("project", "all_ecus", "service_files")
+_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdt_build.ps1")
+
+
+def _written_since(folder: str, start: float) -> list[str]:
+    found = []
+    for base, _, names in os.walk(folder):
+        for name in names:
+            path = os.path.join(base, name)
+            try:
+                if os.path.getmtime(path) >= start:
+                    found.append(path)
+            except OSError:
+                pass
+    return sorted(found)
+
+
+def _generated_version(files: list[str]) -> str | None:
+    """Software version in a generated Cfg_Ver.c."""
+    for path in files:
+        if os.path.basename(path) != "Cfg_Ver.c":
+            continue
+        with open(path, encoding="latin-1") as f:
+            block = f.read().partition("FrameSoftware Version Information")[2]
+        parts = [re.search(rf"(\d+)U?\s*,\s*//\s*{name}\b", block)
+                 for name in ("u8Major", "u8Minor", "u8Index", "u16DevStp")]
+        if all(parts):
+            return ".".join(p.group(1) for p in parts)
+    return None
+
+
+def build(mode: str, timeout: int) -> str:
+    if mode not in MODES:
+        return f"Invalid mode '{mode}'. Must be one of: {', '.join(MODES)}"
+    if not HDB_PATH:
+        return "Error: HDB_PATH not set"
+    pdt_dir = _resolve_pdt_dir(HDB_PATH)
+    exes = glob.glob(os.path.join(pdt_dir, "PDT*.exe"))
+    if len(exes) != 1:
+        return f"Error: expected one PDT*.exe in {pdt_dir}, found {len(exes)}"
+
+    settings = helper_v2.call("get_build_config")
+    # PDT increments the version in memory; unsaved, the generated code would carry a
+    # version the project file does not know. Service file builds do not increment it.
+    save = settings["config"]["increment_version_on_build"] and mode != "service_files"
+    # PDT is about to own the file.
+    helper_v2.invalidate("build")
+
+    command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _SCRIPT,
+               "-PdtExe", exes[0], "-Hdb", os.path.abspath(HDB_PATH), "-Mode", mode,
+               "-TimeoutSec", str(timeout)]
+    if save:
+        command.append("-Save")
+    start = time.time()
+    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                          stdin=subprocess.DEVNULL, timeout=timeout + 60)
+    clear_cache()
+    lines = [x for x in done.stdout.splitlines() if x.startswith("{")]
+    if not lines:
+        return f"Error: build script failed:\n{done.stderr.strip()[-1500:]}"
+    result = json.loads(lines[-1])
+
+    folders = {f"{p['ecu']} code": p["code"] for p in settings["ecu_paths"]}
+    folders["Service files"] = settings["output_path"]
+    written = {label: _written_since(path, start) for label, path in folders.items() if path}
+    files = [f for group in written.values() for f in group]
+
+    if result["status"] == "ok" and not files:
+        result["status"] = "failed"
+        result["message"] = "PDT reported no problem, but no file was written to the output folders"
+    if result["status"] == "ok":
+        out = [f"OK — PDT built '{mode}' in {result['build_seconds']} s"]
+    else:
+        out = [f"BUILD FAILED at '{result['stage']}': {result['message']}"]
+    for text in result["dialogs"]:
+        out.append(f"  PDT dialog: {text}")
+    for text in result["log_errors"]:
+        out.append(f"  PDT log: {text}")
+    if version := _generated_version(files):
+        out.append(f"  Software version in generated code: {version}")
+    if result["saved"]:
+        out.append("  Project saved with the incremented version.")
+    for label, group in written.items():
+        out.append(f"  {label}: {len(group)} files written in {folders[label]}")
+    root = os.path.normcase(os.path.dirname(os.path.abspath(HDB_PATH)))
+    for label, path in folders.items():
+        if path and not os.path.normcase(os.path.abspath(path)).startswith(root):
+            out.append(f"  Note: '{label}' is outside this project's folder.")
+    if result["status"] != "ok":
+        out.append("Run validate_project to see validation errors.")
+    return "\n".join(out)

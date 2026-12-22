@@ -38,7 +38,9 @@ mcp = FastMCP(
     instructions=(
         "Query CAN messages, signals, parameters, and ECU config "
         "from a HYDAC PDT .hdb project file. "
-        "Also manage database variables (list, get, add, update, delete)."
+        "Also manage database variables (list, get, add, update, delete), "
+        "software versions and build settings, validate the project, and "
+        "generate its code with PDT."
     ),
 )
 
@@ -1468,6 +1470,187 @@ def add_can_message(
         import sys as _sys
         print(f"[Match_PDT_MCP] v2 add_can_message failed ({v2_err})", file=_sys.stderr)
         return f"Error: {v2_err}"
+
+
+# ---------------------------------------------------------------------------
+# MCP Tools — Software version, build settings, build
+# ---------------------------------------------------------------------------
+
+def _fmt_version(e: dict) -> str:
+    line = f"{e['ecu']}: {e.get('version') or 'no version yet'}  (major.minor.index.dev_step)"
+    line += f"\n    Parameter index: {e.get('parameter_index')}  |  Flash index: {e.get('flash_index')}"
+    for key in ("date", "state", "author", "comment"):
+        if e.get(key):
+            line += f"\n    {key.capitalize()}: {e[key]}"
+    return line
+
+
+def _fmt_build_config(c: dict) -> list[str]:
+    release = "" if c["release_mode_available"] else "  (release mode not available for this hardware)"
+    return [
+        f"  Compile mode: {c['compile_mode']}{release}",
+        f"  Increment software version on build: {c['increment_version_on_build']}",
+        f"  Timestamp in generated code: {c['timestamp_in_code']}",
+        f"  Service file type: {c['service_file_type']}",
+        f"  Software module based: {c['software_module_based']}",
+        f"  Build configuration: {c['build_configuration']}",
+    ]
+
+
+@mcp.tool()
+def get_software_version() -> str:
+    """Get the software version of each ECU, as PDT writes it into the generated code.
+
+    This is PDT's software frame version (Cfg_Ver.c, .mpf file name), not the PDT version.
+    """
+    try:
+        from helper_v2 import call as helper_v2_call
+        result = helper_v2_call("get_versions")
+    except Exception as e:
+        return f"Error: {e}"
+    return "\n".join(_fmt_version(e) for e in result["ecus"]) or "No ECUs in this project."
+
+
+@mcp.tool()
+def set_software_version(
+    ecu: str = "",
+    bump: str = "",
+    major: int | None = None,
+    minor: int | None = None,
+    index: int | None = None,
+    dev_step: int | None = None,
+    parameter_index: int | None = None,
+    flash_index: int | None = None,
+    state: str = "",
+    author: str = "",
+    comment: str = "",
+) -> str:
+    """Set or bump an ECU's software version and save the project.
+
+    Pass either 'bump' or explicit numbers. As in PDT, changing one part resets the
+    lower parts to 0 unless you also pass them. The date is set to now.
+    If "increment version on build" is on, the next build adds 1 to dev_step.
+
+    Args:
+        ecu: ECU name (e.g. 'C0'). Optional when the project has a single ECU.
+        bump: One of: major, minor, index, dev_step.
+        major: 0-255.
+        minor: 0-255.
+        index: 0-255.
+        dev_step: 0-65535.
+        parameter_index: Database parameter index, 0-255.
+        flash_index: Factory flash data index, 0-255.
+        state: WIP or Released.
+        author: Author text. Empty keeps the current one.
+        comment: Comment text. Empty keeps the current one.
+    """
+    numbers = {"major": major, "minor": minor, "index": index, "dev_step": dev_step,
+               "parameter_index": parameter_index, "flash_index": flash_index}
+    texts = {"bump": bump, "state": state, "author": author, "comment": comment}
+    params = {k: v for k, v in numbers.items() if v is not None}
+    params.update({k: v for k, v in texts.items() if v})
+    if not params:
+        return "No changes specified."
+    try:
+        from helper_v2 import call as helper_v2_call
+        result = helper_v2_call("set_version", {"ecu": ecu, **params})
+        clear_cache()
+    except Exception as e:
+        return f"Error: {e}"
+    return f"OK — was {result['before'].get('version')}, now:\n{_fmt_version(result['after'])}"
+
+
+@mcp.tool()
+def get_build_settings() -> str:
+    """Get PDT's code generation settings and the folders a build writes to."""
+    try:
+        from helper_v2 import call as helper_v2_call
+        result = helper_v2_call("get_build_config")
+    except Exception as e:
+        return f"Error: {e}"
+    lines = ["**Build settings**", *_fmt_build_config(result["config"]), "**Output folders**"]
+    lines += [f"  {p['ecu']} code: {p['code']}" for p in result["ecu_paths"]]
+    lines.append(f"  Service files: {result['output_path']}")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def update_build_settings(
+    compile_mode: str = "",
+    increment_version_on_build: bool | None = None,
+    timestamp_in_code: bool | None = None,
+    service_file_type: str = "",
+) -> str:
+    """Change PDT's code generation settings and save the project.
+
+    Only the arguments you pass are changed.
+
+    Args:
+        compile_mode: Debug or Release. Release is refused if PDT does not offer it for the hardware.
+        increment_version_on_build: Add 1 to the version's dev_step on every build.
+        timestamp_in_code: Write the generation time into the generated files.
+        service_file_type: SYMBOL, DBC or BOTH.
+    """
+    params = {"compile_mode": compile_mode or None, "service_file_type": service_file_type or None,
+              "increment_version_on_build": increment_version_on_build,
+              "timestamp_in_code": timestamp_in_code}
+    params = {k: v for k, v in params.items() if v is not None}
+    if not params:
+        return "No changes specified."
+    try:
+        from helper_v2 import call as helper_v2_call
+        result = helper_v2_call("set_build_config", params)
+        clear_cache()
+    except Exception as e:
+        return f"Error: {e}"
+    return "\n".join(["OK — build settings are now:", *_fmt_build_config(result["after"])])
+
+
+@mcp.tool()
+def validate_project() -> str:
+    """Run PDT's project validation and list the errors, warnings and infos.
+
+    PDT refuses to build while there are validation errors.
+    """
+    try:
+        from helper_v2 import call as helper_v2_call
+        result = helper_v2_call("validate_project")
+    except Exception as e:
+        return f"Error: {e}"
+    if not result["counts"]:
+        return "No validation issues."
+    lines = [", ".join(f"{n} {severity}" for severity, n in result["counts"].items())]
+    for i in result["issues"]:
+        target = f"  [{i['target']}]" if i.get("target") else ""
+        lines.append(f"  {i['severity']} {i['code']}{target}: {i['message']}")
+    hidden = sum(result["counts"].values()) - len(result["issues"])
+    if hidden:
+        lines.append(f"  ... {hidden} more")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def build_project(mode: str = "project", timeout: int = 300) -> str:
+    """Generate the C code and service files, by driving the PDT application.
+
+    Opens a PDT window, presses the build button, saves the project if the build
+    incremented the version, and closes PDT. Takes about 1 to 2 minutes. Do not use that
+    PDT window meanwhile. The project must not already be open in PDT.
+    Overwrites the generated files (AUTO_CEN_* etc.) in the project's configured output
+    folders, which are absolute paths: a copied .hdb still builds into the original
+    project's folders. Check them with get_build_settings.
+    This only generates code; it does not compile it.
+
+    Args:
+        mode: 'project' (the Build button: code and service files), 'all_ecus' (code only)
+            or 'service_files'.
+        timeout: Seconds to wait for PDT before giving up.
+    """
+    import pdt_build
+    try:
+        return pdt_build.build(mode, timeout)
+    except Exception as e:
+        return f"Error: {e}"
 
 
 # ---------------------------------------------------------------------------

@@ -232,6 +232,23 @@ add_custom_error(
 )
 ```
 
+### Software Version & Build Tools (via dotnet-helper-v2 and the PDT application)
+
+| Tool | Parameters | Description |
+|------|-----------|-------------|
+| `get_software_version` | *(none)* | Software version of each ECU (`major.minor.index.dev_step`), parameter/flash index, date, state, author, comment. This is PDT's software frame version: it goes to `Cfg_Ver.c` and the `.mpf` file name. |
+| `set_software_version` | `ecu`, `bump` or `major`/`minor`/`index`/`dev_step`, `parameter_index`, `flash_index`, `state`, `author`, `comment` | Set or bump the version. As in PDT, changing one part resets the lower ones unless they are passed too. |
+| `get_build_settings` | *(none)* | Compile mode, increment-on-build, timestamp, service file type, and the folders a build writes to. |
+| `update_build_settings` | `compile_mode`, `increment_version_on_build`, `timestamp_in_code`, `service_file_type` | Change those settings. |
+| `validate_project` | *(none)* | PDT's validation errors, warnings and infos. PDT refuses to build with errors. |
+| `build_project` | `mode` (`project`, `all_ecus`, `service_files`), `timeout` | Generate the code by driving the PDT application. `project` writes code and service files, `all_ecus` code only. Takes 1 to 2 minutes. Does not compile the C code. |
+
+**`build_project` details:**
+- It opens a PDT window, presses the real button on the Build tab through Windows UI Automation (`pdt_build.ps1`), saves if the build incremented the version, and closes that window. It needs a logged-in desktop session. Leave the window alone while it runs.
+- PDT applies its own licence, ECU and validation checks. The two other routes are not usable: the headless command line needs a licence feature normal licences do not have, and `PDT_x.exe build <hdb>` fails in 2.12.102 with a cross-thread exception.
+- Any dialog PDT opens stops the build; its text is returned and the project is not saved.
+- **Output folders are absolute paths stored in the `.hdb`.** Building a copy of a project writes into the original project's folders. The result lists the folders and notes when they are outside the project.
+
 ### XML Write Tools
 
 | Tool | Parameters | Description |

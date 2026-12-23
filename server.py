@@ -1428,24 +1428,32 @@ def update_build_settings(
 
 @mcp.tool()
 def validate_project() -> str:
-    """Run PDT's project validation and list the errors, warnings and infos.
+    """Run PDT's project validation, plus checks PDT does not do itself.
 
-    PDT refuses to build while there are validation errors.
+    PDT refuses to build while there are validation errors. The extra checks cover all
+    ECUs: a block whose PWM frequency differs from its pin's builds but does not start.
     """
     try:
         from helper_v2 import call as helper_v2_call
         result = helper_v2_call("validate_project")
+        extra = helper_v2_call("check_project")["warnings"]
     except Exception as e:
         return f"Error: {e}"
-    if not result["counts"]:
+    if not result["counts"] and not extra:
         return "No validation issues."
-    lines = [", ".join(f"{n} {severity}" for severity, n in result["counts"].items())]
+    lines = [", ".join(f"{n} {severity}" for severity, n in result["counts"].items())
+             or "No PDT validation issues."]
     for i in result["issues"]:
         target = f"  [{i['target']}]" if i.get("target") else ""
         lines.append(f"  {i['severity']} {i['code']}{target}: {i['message']}")
     hidden = sum(result["counts"].values()) - len(result["issues"])
     if hidden:
         lines.append(f"  ... {hidden} more")
+    if any(i["code"] == "PDT1204" for i in result["issues"]):
+        lines.append("  Note: PDT1204 with a scaling offset outside the application type stops code generation.")
+    if extra:
+        lines.append(f"Not reported by PDT ({len(extra)}):")
+        lines += [f"  {text}" for text in extra]
     return "\n".join(lines)
 
 

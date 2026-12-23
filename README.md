@@ -262,7 +262,7 @@ add_custom_error(
 | `set_software_version` | `ecu`, `bump` or `major`/`minor`/`index`/`dev_step`, `parameter_index`, `flash_index`, `state`, `author`, `comment` | Set or bump the version. As in PDT, changing one part resets the lower ones unless they are passed too. |
 | `get_build_settings` | *(none)* | Compile mode, increment-on-build, timestamp, service file type, and the folders a build writes to. |
 | `update_build_settings` | `compile_mode`, `increment_version_on_build`, `timestamp_in_code`, `service_file_type` | Change those settings. |
-| `validate_project` | *(none)* | PDT's validation errors, warnings and infos. PDT refuses to build with errors. |
+| `validate_project` | *(none)* | PDT's validation errors, warnings and infos, plus a check PDT does not do: blocks whose PWM frequency differs from their pin's, on all ECUs. PDT refuses to build with errors. |
 | `build_project` | `mode` (`project`, `all_ecus`, `service_files`), `timeout` | Generate the code by driving the PDT application. `project` writes code and service files, `all_ecus` code only. Takes 1 to 2 minutes. Does not compile the C code. |
 
 **`build_project` details:**

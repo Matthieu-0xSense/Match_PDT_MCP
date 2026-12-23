@@ -65,6 +65,7 @@ namespace MatchPdt.Helper.Rpc
             {
                 return req.Method switch
                 {
+                    "check_project" => Services.IoService.CheckProject(_host, req),
                     "validate_project" => await Services.BuildService.ValidateAsync(_host, req),
                     _                  => Dispatch(req),
                 };

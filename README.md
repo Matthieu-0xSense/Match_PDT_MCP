@@ -266,7 +266,8 @@ add_custom_error(
 
 **Checks `validate_project` adds**, on all ECUs. PDT accepts all of these, but they fail at run time:
 - A block's PWM frequency differs from its pin's: the block does not start. `PINPWM_DFLT` can be 125 or 200 Hz.
-- A CAN receive buffer is smaller than the frames that can arrive in one cycle: the rest are lost. This is the worst case, with all messages lining up; the average is shown too.
+- A CAN receive buffer is smaller than the frames that can arrive in one cycle: the rest are lost. This is the worst case, with all messages lining up; the average is shown too, and how far the buffer can grow on that port.
+- The CAN hardware buffers exceed the hardware limit (MATCH C manual, 7.3.4). TTC5xx: receive + send below 64 on ports 0 to 2, 24 receive and 8 send on ports 3 and up. TTC3x to TTC9x: 128 for all ports together (TTC94: 256). For TTC5xx, PDT's validation only limits the receive side to 63 or 64; the rest shows only in its CAN port window, so neither a GUI nor a command line build stops on it. For TTC2xxx, PDT's own validation covers the limits.
 - A CAN signal's range does not cover all values of its enumeration: the others are replaced by the default. Scaled signals are not checked.
 - A signal with several bits has type `TBOOLEAN`: values above 1 are replaced by the default.
 - An enumeration has no values: TSE cannot import the generated `.sym` files.

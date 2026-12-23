@@ -1432,8 +1432,9 @@ def validate_project() -> str:
 
     PDT refuses to build while there are validation errors. The extra checks cover all
     ECUs and find problems that build but fail at run time: block and pin PWM frequency
-    differ, CAN receive buffer smaller than the frames per cycle, CAN signal range that
-    does not cover its enumeration, multi-bit TBOOLEAN signals, enumerations without values.
+    differ, CAN receive buffer smaller than the frames per cycle, CAN hardware buffers above
+    the limit of the ECU's port, CAN signal range that does not cover its enumeration,
+    multi-bit TBOOLEAN signals, enumerations without values.
     """
     try:
         from helper_v2 import call as helper_v2_call

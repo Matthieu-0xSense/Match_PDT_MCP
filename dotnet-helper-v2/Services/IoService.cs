@@ -148,9 +148,11 @@ namespace MatchPdt.Helper.Services
                 .Where(pin => pin.CurrentPinBlockInitialization?.Define == "PIN_FIX" && pin.CurrentConfiguration != null)
                 .SelectMany(pin => pin.CurrentConfiguration.EditableParameters.OfType<ISelectablePinConfigurationParameter>()
                     .Where(p => IsFrequency(p.ValueObject?.Define) && p.ValueObject!.Define != wanted)
-                    .Select(p => $"{block.Name} runs at {wanted} but pin {pin.DisplayName} at {p.ValueObject!.Define}; the block does " +
-                        (p.ValueObject.Define == "PINPWM_DFLT" ? "not start unless the controller's default is the same" : "not start") +
-                        $". Set {p.Name}={wanted} with configure_pin to be sure"))
+                    .Select(p => $"{block.Name} runs at {wanted} but pin {pin.DisplayName} at {p.ValueObject!.Define}; " +
+                        (p.ValueObject.Define == "PINPWM_DFLT"
+                            ? "that default can be 125 or 200 Hz, and the block does not start if it differs"
+                            : "the block does not start") +
+                        $". Set {p.Name}={wanted} with configure_pin"))
                 .ToList();
         }
 

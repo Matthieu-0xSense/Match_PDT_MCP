@@ -70,7 +70,7 @@ def _code_builder_errors(since: float) -> list[str]:
             if "\tERROR\t" in x or ("\tWARN\t" in x and "failed" in x)][-10:]
 
 
-def build(mode: str, timeout: int) -> str:
+def build(mode: str, timeout: int, increment_version: bool = False) -> str:
     global _cache
     if mode not in MODES:
         return f"Invalid mode '{mode}'. Must be one of: {', '.join(MODES)}"
@@ -82,17 +82,14 @@ def build(mode: str, timeout: int) -> str:
         return f"Error: expected one PDT*.exe in {pdt_dir}, found {len(exes)}"
 
     current = settings()
-    # PDT increments the version in memory; unsaved, the generated code would carry a
-    # version the project file does not know. Service file builds do not increment it.
-    save = current["config"]["increment_version_on_build"] and mode != "service_files"
     # PDT is about to own the file.
     helper_v2.invalidate("build")
 
     command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _SCRIPT,
                "-PdtExe", exes[0], "-Hdb", os.path.abspath(HDB_PATH), "-Mode", mode,
                "-TimeoutSec", str(timeout)]
-    if save:
-        command.append("-Save")
+    if increment_version:
+        command.append("-Increment")
     start = time.time()
     done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                           stdin=subprocess.DEVNULL, timeout=timeout + 60)
@@ -102,8 +99,8 @@ def build(mode: str, timeout: int) -> str:
         return f"Error: build script failed:\n{done.stderr.strip()[-1500:]}"
     result = json.loads(lines[-1])
     if result["status"] == "ok" and result["saved"]:
-        # That save only changed the version, so the settings still hold.
-        _cache = (helper_v2.file_sig(HDB_PATH), current)
+        # The remembered versions are out of date now.
+        _cache = None
 
     folders = {f"{p['ecu']} code": p["code"] for p in current["ecu_paths"]}
     folders["Service files"] = current["output_path"]
@@ -121,8 +118,13 @@ def build(mode: str, timeout: int) -> str:
         out.append(f"  PDT dialog: {text}")
     for text in result["log_errors"]:
         out.append(f"  PDT log: {text}")
-    if version := _generated_version(files):
-        out.append(f"  Software version in generated code: {version}")
+    known = {e["ecu"]: e.get("version") for e in current["ecus"]}
+    for path in current["ecu_paths"]:
+        ecu = path["ecu"]
+        if version := _generated_version(written.get(f"{ecu} code", [])):
+            out.append(f"  {ecu} software version in generated code: {version}")
+            if not increment_version and known.get(ecu) and version != known[ecu]:
+                out.append(f"  WARNING: the project has {known[ecu]} for {ecu}. Do not use this code; build again.")
     if result["saved"]:
         out.append("  Project saved with the incremented version.")
     for label, group in written.items():

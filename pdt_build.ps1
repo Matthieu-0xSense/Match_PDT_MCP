@@ -14,7 +14,8 @@ param(
     [Parameter(Mandatory)][string]$PdtExe,
     [Parameter(Mandatory)][string]$Hdb,
     [ValidateSet('project', 'all_ecus', 'service_files')][string]$Mode = 'project',
-    [switch]$Save,
+    # Add 1 to the version's dev step, and save the project. Without it the version stays.
+    [switch]$Increment,
     [int]$TimeoutSec = 300
 )
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,7 @@ $AE = [System.Windows.Automation.AutomationElement]
 $Any = [System.Windows.Automation.Condition]::TrueCondition
 $InvokeId = [System.Windows.Automation.InvokePattern]::Pattern
 $SelectId = [System.Windows.Automation.SelectionItemPattern]::Pattern
+$ToggleId = [System.Windows.Automation.TogglePattern]::Pattern
 $LinkClass = 'LightweightBarItemLinkControl'
 
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -93,6 +95,17 @@ function Get-BuildButtons($main) {
         if ($links | Where-Object { $_.Current.AutomationId -like 'BarSplitButtonItemLink*' }) { return $links }
     }
 }
+# PDT does not store "Increment Software Frame Version" in the project: it is on again
+# each time a project opens. The switches are, in order: release mode, increment.
+function Set-Increment([bool]$on) {
+    $item = @(Find-All (Get-Main) $AE::NameProperty 'Hydac.PDT.UI.Compile.Ribbon.BuildSettings.BuildRibbonSettingsViewModel')
+    $switches = @($item | ForEach-Object { Find-All $_ $AE::IsTogglePatternAvailableProperty $true })
+    if ($switches.Count -ne 2) { throw "expected 2 switches in the code builder settings, found $($switches.Count); nothing was built" }
+    $toggle = $switches[1].GetCurrentPattern($ToggleId)
+    $wanted = if ($on) { 'On' } else { 'Off' }
+    if ("$($toggle.Current.ToggleState)" -ne $wanted) { $toggle.Toggle(); Start-Sleep -Milliseconds 300 }
+    if ("$($toggle.Current.ToggleState)" -ne $wanted) { throw "could not switch the version increment $wanted; nothing was built" }
+}
 
 try {
     $name = [IO.Path]::GetFileName($Hdb)
@@ -122,6 +135,11 @@ try {
     [void](Wait-For 'the build button to become available (release mode only allows "project")' {
         Assert-NoDialog; $button.Current.IsEnabled })
 
+    if ($Mode -ne 'service_files') {
+        $result.stage = 'set version increment'
+        Set-Increment $Increment
+    }
+
     $result.stage = 'build'
     # The project build and "all ECUs" buttons are disabled while a build runs. The
     # service files button is not, so always watch the first one.
@@ -140,7 +158,7 @@ try {
     $result.build_seconds = [Math]::Round($clock.Elapsed.TotalSeconds - $started, 1)
     $result.log_errors = @((Read-NewLog) -split "`r?`n" | Where-Object { $_ -match '^(ERROR|FATAL)' } | Select-Object -First 20)
 
-    if ($Save) {
+    if ($Increment -and $Mode -ne 'service_files') {
         $result.stage = 'save'
         $bar = (Find-All (Get-Main) $AE::ClassNameProperty 'RibbonQuickAccessToolbarControl')[0]
         (Find-All $bar $AE::ClassNameProperty $LinkClass)[0].GetCurrentPattern($InvokeId).Invoke()

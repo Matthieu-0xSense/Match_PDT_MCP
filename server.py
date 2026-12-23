@@ -1309,7 +1309,6 @@ def _fmt_build_config(c: dict) -> list[str]:
     release = "" if c["release_mode_available"] else "  (release mode not available for this hardware)"
     return [
         f"  Compile mode: {c['compile_mode']}{release}",
-        f"  Increment software version on build: {c['increment_version_on_build']}",
         f"  Timestamp in generated code: {c['timestamp_in_code']}",
         f"  Service file type: {c['service_file_type']}",
         f"  Software module based: {c['software_module_based']}",
@@ -1349,7 +1348,6 @@ def set_software_version(
 
     Pass either 'bump' or explicit numbers. As in PDT, changing one part resets the
     lower parts to 0 unless you also pass them. The date is set to now.
-    If "increment version on build" is on, the next build adds 1 to dev_step.
 
     Args:
         ecu: ECU name (e.g. 'C0'). Optional when the project has a single ECU.
@@ -1397,7 +1395,6 @@ def get_build_settings() -> str:
 @mcp.tool()
 def update_build_settings(
     compile_mode: str = "",
-    increment_version_on_build: bool | None = None,
     timestamp_in_code: bool | None = None,
     service_file_type: str = "",
 ) -> str:
@@ -1407,12 +1404,10 @@ def update_build_settings(
 
     Args:
         compile_mode: Debug or Release. Release is refused if PDT does not offer it for the hardware.
-        increment_version_on_build: Add 1 to the version's dev_step on every build.
         timestamp_in_code: Write the generation time into the generated files.
         service_file_type: SYMBOL, DBC or BOTH.
     """
     params = {"compile_mode": compile_mode or None, "service_file_type": service_file_type or None,
-              "increment_version_on_build": increment_version_on_build,
               "timestamp_in_code": timestamp_in_code}
     params = {k: v for k, v in params.items() if v is not None}
     if not params:
@@ -1461,9 +1456,10 @@ def validate_project() -> str:
 
 
 @mcp.tool()
-def build_project(mode: str = "project", timeout: int = 300) -> str:
+def build_project(mode: str = "project", timeout: int = 300, increment_version: bool = False) -> str:
     """Generate the C code and service files, by driving the PDT application.
 
+    The software version does not change unless increment_version is set.
     Opens a PDT window, presses the build button, saves the project if the build
     incremented the version, and closes PDT. Takes about 1 to 2 minutes. Do not use that
     PDT window meanwhile. The project must not already be open in PDT.
@@ -1476,10 +1472,12 @@ def build_project(mode: str = "project", timeout: int = 300) -> str:
         mode: 'project' (the Build button: code and service files), 'all_ecus' (code only)
             or 'service_files'.
         timeout: Seconds to wait for PDT before giving up.
+        increment_version: Add 1 to each ECU's dev_step and save the project. No effect on
+            'service_files'.
     """
     import pdt_build
     try:
-        return pdt_build.build(mode, timeout)
+        return pdt_build.build(mode, timeout, increment_version)
     except Exception as e:
         return f"Error: {e}"
 

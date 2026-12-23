@@ -176,7 +176,6 @@ namespace MatchPdt.Helper.Services
             {
                 compile_mode = c.CompileMode.ToString(),
                 release_mode_available = ReleaseModeAvailable(),
-                increment_version_on_build = c.SoftwareFrameVersionHasToBeIncremented,
                 software_module_based = c.IsSoftwareModuleBased,
                 timestamp_in_code = c.IsOutputTimeStampIntoAutoCode,
                 service_file_type = c.ServiceFileType.ToString(),
@@ -206,7 +205,6 @@ namespace MatchPdt.Helper.Services
             var before = DescribeConfig();
             ConfigRepo.Update(ConfigRepo.Configuration.With(
                 compileMode: mode,
-                softwareFrameVersionHasToBeIncremented: req.GetParam<bool>("increment_version_on_build"),
                 isOutputTimeStampIntoAutoCode: req.GetParam<bool>("timestamp_in_code"),
                 serviceFileType: service));
             host.SaveProject();

@@ -1,6 +1,6 @@
 # MATCH PDT MCP Server
 
-MCP server for HYDAC PDT `.hdb` project files. Queries and modifies CAN messages, signals, error definitions, and ECU configuration.
+MCP server for HYDAC PDT `.hdb` project files. Queries and modifies CAN messages and signals, blocks and pins, databases, enumerations, errors and software versions; validates the project and generates its code.
 
 ## How it works
 
@@ -9,11 +9,12 @@ An `.hdb` file is a ZIP archive containing XML configuration files and binary `.
 1. Parses XML files (strips null padding) into indexed lookup dicts
 2. Deserializes `.dat` files via a .NET helper using the PDT assemblies
 3. Serves read/write queries via MCP stdio transport (lazy-loaded, cached)
-4. For writes: creates `.hdb.bak` backup, modifies XML in-place, rewrites ZIP
+4. For most writes: `dotnet-helper-v2` loads the project with PDT's own assemblies, edits it through PDT's services and saves it. It stays running between calls; the first call takes about 25 s
+5. For custom errors and raw XML edits: creates a `.hdb.bak` backup and rewrites the ZIP
 
 ## Why use this instead of reading generated code?
 
-The PDT generates C code in `AUTO_CEN_*` folders — structs, enums, config arrays. For **CAN messages, signals, and error definitions**, the MCP server is faster and more convenient. For other areas (pins, blocks), the generated code remains the better source.
+The PDT generates C code in `AUTO_CEN_*` folders — structs, enums, config arrays. The MCP server answers most configuration questions faster, and can change the project too.
 
 **What this does well:**
 - **CAN signal lookup** — scaling formula, bit position, units, and parent message in one query. In generated code this is scattered across `App_CanSigRec.c`, `Cfg_CRcv.c`, `Cfg_CSnd.c`.
@@ -22,17 +23,14 @@ The PDT generates C code in `AUTO_CEN_*` folders — structs, enums, config arra
 - **Error definitions** — SPN, description, severity, debounce times, and thresholds. In generated code this is split between `App_ErrDefine.h` and `Cfg_Err.c` without the PDT metadata.
 - **XML modification** — edit CAN messages, signals, databases, and other XML-based config directly.
 - **Always current** — reads the `.hdb` directly, so it reflects the latest PDT save even if code hasn't been regenerated yet.
-
-**What still requires generated code:**
-- Pin configurations (`project.dat` uses complex .NET types that can't be loaded outside .NET Framework 4.8)
-- Software blocks and detailed parameter entries within databases
-
-**What can also be modified (binary .dat — via .NET helper):**
-- Database variables in `project.dat` — add, update, delete parameters across NvMem/RAM databases
-- Custom error definitions — add, list, update and delete custom errors (and their ERR TBlocks) with error templates and detection methods (modifies both `project.dat` and `Errors.dat` atomically)
+- **Blocks and pins** — which block sits on which pin, with all parameters, allowed values and ranges.
+- **Validation** — PDT's own validation, plus PWM frequency mismatches between block and pin that PDT does not report.
 
 **What cannot be modified:**
 - ISOBUS config (`Isobus.dat`)
+- Links from block parameters to database variables
+- Existing enumerations (they can be created, not edited or deleted)
+- Multiplexed CAN messages
 
 ## Installation
 
@@ -41,24 +39,25 @@ The PDT generates C code in `AUTO_CEN_*` folders — structs, enums, config arra
 **Required:**
 - Python 3.10+ with `mcp` package
 
-**Optional (for .dat file tools):**
+**For everything except the CAN and XML read tools:**
 - .NET SDK 8.0+ (builds the helper targeting .NET Framework 4.8)
 - HYDAC PDT installed (provides the .NET assemblies for `.dat` deserialization)
 
-Without .NET SDK, all tools work except `list_errors` and `get_error` — they return an error message instead of crashing the server.
+Without the helpers, the tools that need them return an error message.
 
 ```bash
 pip install "mcp[cli]"
 ```
 
-### Build the .NET helper (optional)
-
-Skip this step if you don't need error definition tools (`list_errors`, `get_error`).
+### Build the .NET helpers
 
 ```bash
-cd Match_PDT_MCP/dotnet-helper
-dotnet build -c Release
+cd Match_PDT_MCP
+dotnet build dotnet-helper -c Release    # error tools, .dat reading
+dotnet build dotnet-helper-v2            # editing, validation, versions (Debug build is the one used)
 ```
+
+Rebuild both after pulling, then restart the MCP server.
 
 ### Register with Claude Code (per project)
 
@@ -120,7 +119,7 @@ The same `.mcp.json` works for any MATCH project — just drop it in the project
 |------|-----------|-------------|
 | `add_can_message` | `name`, `can_id`, `direction`, `dlc`, `cycle_time`, `signals`, `bus` | Add a complete CAN message with signals to a specific bus. Creates entries in `CanMessages.xml`, `CanMessageEcuLinks.xml`, and `CanSignals.xml`. Creates `.hdb.bak` backup before the first write. |
 | `add_can_signal` | `message`, `name`, `start_bit`, `size_bits`, `unit`, `description`, `data_type`, `app_data_type`, `offset`, `multiplier`, `divisor` | Add a signal. Refuses overlapping bits and bits beyond the DLC. `data_type` also takes a user enumeration. |
-| `update_can_message` | `name`, then any of `new_name`, `can_id`, `dlc`, `cycle_time`, `direction`, `description` | Change a message; its generated message block follows a rename. |
+| `update_can_message` | `name`, then any of `new_name`, `can_id`, `dlc`, `cycle_time`, `direction`, `ecu`, `description` | Change a message; its generated message block follows a rename. |
 | `update_can_signal` | `message`, `name`, `new_name`, plus the `add_can_signal` arguments | Change a signal. Only the arguments passed change. |
 | `delete_can_message` | `name` | Delete a message with its signals and message block. |
 | `delete_can_signal` | `message`, `name` | Delete a signal. |
@@ -198,8 +197,6 @@ If an edit fails after it started changing the project, the helper is restarted 
 | `get_ecu_config` | *(none)* | ECU app config: cycle time, watchdog, protocols, protocol parameters, project info. |
 
 ### Error Tools (from .dat via .NET helper — requires .NET SDK 8.0+ and HYDAC PDT)
-
-These tools are optional. Without .NET SDK, they return an error message; all other tools remain functional.
 
 | Tool | Parameters | Description |
 |------|-----------|-------------|
@@ -325,11 +322,10 @@ Compares all XML files (element-level by ID/Name) and all .dat files (JSON deep-
 
 ## Limitations
 
-- **Most `.dat` files are read-only** — `project.dat` (database variables, custom errors/templates) and `Errors.dat` (error entries) support write-back. The generic `dump` command can read all .dat files to JSON for diffing.
+- **Most `.dat` files are read-only** — `project.dat` (blocks, pins, databases, enumerations, custom errors) and `Errors.dat` (error entries) support write-back. The generic `dump` command can read all .dat files to JSON for diffing.
 - **PDT version matching** — the server auto-matches the PDT installation to the project's version (from `info.xml`). A version folder only counts if it still contains the PDT runtime (`Hydac.PDT.PdtFramework.dll`); an uninstalled version that left an empty folder behind is skipped. If the exact version is not installed, it falls back to the latest available and logs a warning.
 - **One writer at a time** — `dotnet-helper-v2` keeps the project in memory between calls and saves from that copy. The server restarts it automatically whenever the `.hdb` changes on disk (an XML tool, the v1 helper, or a PDT save) and after `reload_hdb`, so stale state is never written back. Do not run write tools while the project is open in PDT: PDT holds its own in-memory copy and its next save will overwrite the MCP's changes (and vice-versa). Save and close in PDT first, or call `reload_hdb` after a PDT save.
 - **ERR block cloning** — when adding custom errors to a project without existing ERR blocks, the tool searches sibling projects for an ERR block to clone structure from. If no reference project is found, the error template and detection method are still created, but without a TBlock.
-- **Pin name resolution** requires cross-referencing GUIDs through `project.dat`. The `dump project.dat` command now exposes pin data.
 - **Error GUID fields** (Fmi, DetectionMethod, MachineFunction, RestrictedMode) reference objects in `project.dat` and can't be resolved to names.
 - **Signal name duplicates** — many signals share the same name across different messages. Use the `message` parameter in `get_can_signal` to disambiguate.
 - **CAN Message Blocks** — created by `add_can_message` via PDT's `ICanMessageEcuLinkService.SetNewUsage`; no manual step in PDT.
@@ -340,7 +336,7 @@ Compares all XML files (element-level by ID/Name) and all .dat files (JSON deep-
 - Python 3.10+
 - `mcp` package (`pip install "mcp[cli]"`)
 
-**Optional (for .dat file tools and diff):**
+**For the .NET helpers and diff:**
 - .NET SDK 8.0+ (to build the helper)
 - HYDAC PDT installation (provides the .NET assemblies for deserialization)
 

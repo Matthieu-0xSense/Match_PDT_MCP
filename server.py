@@ -41,7 +41,7 @@ mcp = FastMCP(
         "Also manage database variables (list, get, add, update, delete), "
         "function blocks and pins, enumerations, CAN message edits, "
         "software versions and build settings, validate the project, and "
-        "generate its code with PDT."
+        "generate its code with PDT and compile it for the PC simulation."
     ),
 )
 
@@ -1431,7 +1431,9 @@ def validate_project() -> str:
     """Run PDT's project validation, plus checks PDT does not do itself.
 
     PDT refuses to build while there are validation errors. The extra checks cover all
-    ECUs: a block whose PWM frequency differs from its pin's builds but does not start.
+    ECUs and find problems that build but fail at run time: block and pin PWM frequency
+    differ, CAN receive buffer smaller than the frames per cycle, CAN signal range that
+    does not cover its enumeration, multi-bit TBOOLEAN signals, enumerations without values.
     """
     try:
         from helper_v2 import call as helper_v2_call
@@ -1477,6 +1479,29 @@ def build_project(mode: str = "project", timeout: int = 300) -> str:
     import pdt_build
     try:
         return pdt_build.build(mode, timeout)
+    except Exception as e:
+        return f"Error: {e}"
+
+
+@mcp.tool()
+def build_pc(ecu: str = "", ecu_type: str = "", clean: bool = True, timeout: int = 600) -> str:
+    """Compile an ECU's generated C code for the PC simulation, with the project's makefile.
+
+    Reports compiler errors and warnings and the path of the .exe. Compiles the code on
+    disk: run build_project first if the project changed. Refused while the simulation runs.
+
+    Args:
+        ecu: ECU name. Optional when the project has a single ECU.
+        ecu_type: Controller type of the makefile, e.g. 'TTC2310'. Found from the generated
+            code when empty.
+        clean: Run the makefile's 'clean' first. Without it, changed headers and new
+            defaults may not reach the .exe. It empties the _debug/cen_pc output folder,
+            including the simulated non-volatile memory (*_Nvm.dat).
+        timeout: Seconds before the build is stopped.
+    """
+    import pc_build
+    try:
+        return pc_build.build(ecu, ecu_type, clean, timeout)
     except Exception as e:
         return f"Error: {e}"
 

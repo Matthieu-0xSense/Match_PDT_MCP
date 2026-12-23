@@ -81,6 +81,16 @@ namespace MatchPdt.Helper.Services
             req.Params is { ValueKind: JsonValueKind.Object } p && p.TryGetProperty(name, out var v)
             && v.ValueKind != JsonValueKind.Null;
 
+        /// <summary>A JSON array of strings.</summary>
+        public static List<string> Names(RpcRequest req, string name)
+        {
+            if (!Has(req, name)) return new List<string>();
+            var element = req.Params!.Value.GetProperty(name);
+            if (element.ValueKind != JsonValueKind.Array || element.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String))
+                throw new ArgumentException($"'{name}' must be a list of names");
+            return element.EnumerateArray().Select(e => e.GetString()!).ToList();
+        }
+
         /// <summary>A JSON object parameter as ordered name/value pairs.</summary>
         public static List<KeyValuePair<string, string>> Map(RpcRequest req, string name)
         {

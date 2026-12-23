@@ -24,12 +24,11 @@ The PDT generates C code in `AUTO_CEN_*` folders — structs, enums, config arra
 - **XML modification** — edit CAN messages, signals, databases, and other XML-based config directly.
 - **Always current** — reads the `.hdb` directly, so it reflects the latest PDT save even if code hasn't been regenerated yet.
 - **Blocks and pins** — which block sits on which pin, with all parameters, allowed values and ranges.
-- **Validation** — PDT's own validation, plus PWM frequency mismatches between block and pin that PDT does not report.
+- **Validation** — PDT's own validation plus run-time problems it does not report (see `validate_project`).
 
 **What cannot be modified:**
 - ISOBUS config (`Isobus.dat`)
 - Links from block parameters to database variables
-- Existing enumerations (they can be created, not edited or deleted)
 - Multiplexed CAN messages
 
 ## Installation
@@ -194,6 +193,8 @@ If an edit fails after it started changing the project, the helper is restarted 
 | `add_database_list` | `name`, `type`, `application`, `ecu` | Create a database list (`DB_NVM_PAR` by default). |
 | `list_enumerations` | *(none)* | User enumerations with their values. |
 | `add_enumeration` | `name`, `values`, `description`, `value_descriptions` | Create a user enumeration (16-bit signed values). |
+| `update_enumeration` | `name`, `values`, `rename`, `remove`, `new_name`, `description`, `value_descriptions` | Add, renumber, rename or remove values. Refuses to change a value that is a default or limit of a variable or signal. |
+| `delete_enumeration` | `name` | Delete an enumeration. Refused while a variable or signal uses it. |
 | `get_ecu_config` | *(none)* | ECU app config: cycle time, watchdog, protocols, protocol parameters, project info. |
 
 ### Error Tools (from .dat via .NET helper — requires .NET SDK 8.0+ and HYDAC PDT)
@@ -259,8 +260,18 @@ add_custom_error(
 | `set_software_version` | `ecu`, `bump` or `major`/`minor`/`index`/`dev_step`, `parameter_index`, `flash_index`, `state`, `author`, `comment` | Set or bump the version. As in PDT, changing one part resets the lower ones unless they are passed too. |
 | `get_build_settings` | *(none)* | Compile mode, increment-on-build, timestamp, service file type, and the folders a build writes to. |
 | `update_build_settings` | `compile_mode`, `increment_version_on_build`, `timestamp_in_code`, `service_file_type` | Change those settings. |
-| `validate_project` | *(none)* | PDT's validation errors, warnings and infos, plus a check PDT does not do: blocks whose PWM frequency differs from their pin's, on all ECUs. PDT refuses to build with errors. |
+| `validate_project` | *(none)* | PDT's validation errors, warnings and infos, plus the checks below. PDT refuses to build with errors. |
 | `build_project` | `mode` (`project`, `all_ecus`, `service_files`), `timeout` | Generate the code by driving the PDT application. `project` writes code and service files, `all_ecus` code only. Takes 1 to 2 minutes. Does not compile the C code. |
+| `build_pc` | `ecu`, `ecu_type`, `clean`, `timeout` | Compile the generated code for the PC simulation with the project's makefile. Reports errors, warnings and the `.exe`. |
+
+**Checks `validate_project` adds**, on all ECUs. PDT accepts all of these, but they fail at run time:
+- A block's PWM frequency differs from its pin's: the block does not start. `PINPWM_DFLT` can be 125 or 200 Hz.
+- A CAN receive buffer is smaller than the frames that can arrive in one cycle: the rest are lost. This is the worst case, with all messages lining up; the average is shown too.
+- A CAN signal's range does not cover all values of its enumeration: the others are replaced by the default. Scaled signals are not checked.
+- A signal with several bits has type `TBOOLEAN`: values above 1 are replaced by the default.
+- An enumeration has no values: TSE cannot import the generated `.sym` files.
+
+**`build_pc` details:** it compiles the code on disk, so run `build_project` first when the project changed. `clean` is on by default because the makefiles do not track headers; it empties `_debug/cen_pc`, including the simulated non-volatile memory. It is refused while the simulation runs.
 
 **`build_project` details:**
 - It opens a PDT window, presses the real button on the Build tab through Windows UI Automation (`pdt_build.ps1`), saves if the build incremented the version, and closes that window. It needs a logged-in desktop session. Leave the window alone while it runs.

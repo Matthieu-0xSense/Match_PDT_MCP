@@ -156,15 +156,11 @@ namespace MatchPdt.Helper.Services
                 .ToList();
         }
 
-        /// <summary>Problems on any ECU that PDT's own validation does not report.</summary>
-        public static RpcResponse CheckProject(HostBootstrap host, RpcRequest req)
-        {
-            var warnings = Agent.VirtualEcus.Where(e => !e.IsExternalEcu)
+        /// <summary>Frequency mismatches on all ECUs, for ProjectChecks.</summary>
+        public static IEnumerable<string> FrequencyMismatches() =>
+            Agent.VirtualEcus.Where(e => !e.IsExternalEcu)
                 .SelectMany(ecu => Blocks(ecu).OrderBy(b => b.Name).SelectMany(FrequencyMismatches)
-                    .Select(text => $"[{ecu.Name}] {text}"))
-                .ToList();
-            return RpcResponse.Ok(req.Id, new { warnings });
-        }
+                    .Select(text => $"[{ecu.Name}] {text}"));
 
         private static bool IsFrequency(string? define) =>
             define != null && define.StartsWith("PINPWM_", StringComparison.Ordinal);

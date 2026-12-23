@@ -65,7 +65,7 @@ namespace MatchPdt.Helper.Rpc
             {
                 return req.Method switch
                 {
-                    "check_project" => Services.IoService.CheckProject(_host, req),
+                    "check_project" => Services.ProjectChecks.Run(_host, req),
                     "validate_project" => await Services.BuildService.ValidateAsync(_host, req),
                     _                  => Dispatch(req),
                 };
@@ -111,6 +111,8 @@ namespace MatchPdt.Helper.Rpc
                     "update_block"     => Services.IoService.UpdateBlock(_host, req),
                     "delete_block"     => Services.IoService.DeleteBlock(_host, req),
                     "list_enumerations"=> Services.DatapoolService.ListEnumerations(_host, req),
+                    "update_enumeration" => Services.DatapoolService.UpdateEnumeration(_host, req),
+                    "delete_enumeration" => Services.DatapoolService.DeleteEnumeration(_host, req),
                     "add_enumeration"  => Services.DatapoolService.AddEnumeration(_host, req),
                     "add_database_list"=> Services.DatapoolService.AddDatabaseList(_host, req),
                     "update_can_message"=> Services.CanEditService.UpdateMessage(_host, req),

@@ -249,6 +249,38 @@ def register(mcp) -> None:
             "value_descriptions": value_descriptions}))
 
     @tool
+    def update_enumeration(name: str, values: dict[str, int] | None = None, rename: dict[str, str] | None = None,
+                           remove: list[str] | None = None, new_name: str = "", description: str | None = None,
+                           value_descriptions: dict[str, str] | None = None) -> str:
+        """Change a user enumeration and save. Everything not mentioned stays as it is.
+
+        Refuses to remove, rename or renumber a value that is a default or limit of a
+        variable or CAN signal. Does not touch your C code, which may use the old names.
+        Warns about CAN signals whose range does not cover all values.
+
+        Args:
+            name: Enumeration to change.
+            values: Values to add, or existing ones to renumber, e.g. {"MODE_NEW": 3}.
+            rename: Value names to change, e.g. {"MODE_OLD": "MODE_NEW"}.
+            remove: Value names to remove.
+            new_name: New name of the enumeration type.
+            description: New description.
+            value_descriptions: Descriptions per value name (the new name after a rename).
+        """
+        r = _edit("update_enumeration", {"name": name, "values": values, "rename": rename, "remove": remove,
+                                         "new_name": new_name, "description": description,
+                                         "value_descriptions": value_descriptions})
+        return "\n".join(["OK — saved", _fmt_enum(r["enumeration"])] + [f"  WARNING: {w}" for w in r["warnings"]])
+
+    @tool
+    def delete_enumeration(name: str) -> str:
+        """Delete a user enumeration. Refused while a variable or CAN signal uses it.
+
+        Does not look for uses in your C code.
+        """
+        return f"OK — deleted {_edit('delete_enumeration', {'name': name})['deleted']}"
+
+    @tool
     def add_database_list(name: str, type: str = "DB_NVM_PAR", application: str = "", ecu: str = "") -> str:
         """Create a database list, then fill it with add_db_variable.
 

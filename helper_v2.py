@@ -52,6 +52,13 @@ class HelperError(RuntimeError):
     """Raised when the v2 helper returns an RPC error or can't be reached."""
 
 
+class RefusedError(HelperError):
+    """The helper refused a request before changing anything in memory."""
+
+
+_REFUSED = -32001
+
+
 def _start(hdb_path: str, pdt_dir: str) -> subprocess.Popen:
     """Spawn the helper and wait for the `Ready.` line on stdout.
 
@@ -237,6 +244,8 @@ def call(method: str, params: dict[str, Any] | None = None,
 
     if "error" in resp and resp["error"] is not None:
         err = resp["error"]
+        if err.get("code") == _REFUSED:
+            raise RefusedError(err.get("message", ""))
         raise HelperError(f"{err.get('message', '')} (code={err.get('code')})")
     return resp.get("result")
 

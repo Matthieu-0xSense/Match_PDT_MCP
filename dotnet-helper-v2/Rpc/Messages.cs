@@ -51,5 +51,7 @@ namespace MatchPdt.Helper.Rpc
         public const int InvalidRequest = -32600;
         public const int MethodNotFound = -32601;
         public const int InternalError  = -32603;
+        /// <summary>Refused before anything changed in memory; the helper stays usable.</summary>
+        public const int Refused        = -32001;
     }
 }

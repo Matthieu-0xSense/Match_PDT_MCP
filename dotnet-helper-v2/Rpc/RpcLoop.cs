@@ -79,6 +79,7 @@ namespace MatchPdt.Helper.Rpc
         // Runs on the dispatcher thread.
         private RpcResponse Dispatch(RpcRequest req)
         {
+            Services.ProjectModel.ResetTouched();
             try
             {
                 return req.Method switch
@@ -101,11 +102,30 @@ namespace MatchPdt.Helper.Rpc
                     "set_version"      => Services.BuildService.SetVersion(_host, req),
                     "get_build_config" => Services.BuildService.GetConfig(_host, req),
                     "set_build_config" => Services.BuildService.SetConfig(_host, req),
+                    "list_pins"        => Services.IoService.ListPins(_host, req),
+                    "configure_pin"    => Services.IoService.ConfigurePin(_host, req),
+                    "list_block_types" => Services.IoService.ListBlockTypes(_host, req),
+                    "list_blocks"      => Services.IoService.ListBlocks(_host, req),
+                    "add_block"        => Services.IoService.AddBlock(_host, req),
+                    "update_block"     => Services.IoService.UpdateBlock(_host, req),
+                    "delete_block"     => Services.IoService.DeleteBlock(_host, req),
+                    "list_enumerations"=> Services.DatapoolService.ListEnumerations(_host, req),
+                    "add_enumeration"  => Services.DatapoolService.AddEnumeration(_host, req),
+                    "add_database_list"=> Services.DatapoolService.AddDatabaseList(_host, req),
+                    "update_can_message"=> Services.CanEditService.UpdateMessage(_host, req),
+                    "delete_can_message"=> Services.CanEditService.DeleteMessage(_host, req),
+                    "add_can_signal"   => Services.CanEditService.AddSignal(_host, req),
+                    "update_can_signal"=> Services.CanEditService.UpdateSignal(_host, req),
+                    "delete_can_signal"=> Services.CanEditService.DeleteSignal(_host, req),
                     "probe_type"       => ProbeType(req),
                     "dump_block_types" => RpcResponse.Ok(req.Id, Services.ErrorService.DumpStandardBlockTypes()),
 
                     _ => RpcResponse.Fail(req.Id, RpcErrorCodes.MethodNotFound, req.Method),
                 };
+            }
+            catch (ArgumentException ex) when (!Services.ProjectModel.Touched)
+            {
+                return RpcResponse.Fail(req.Id, RpcErrorCodes.Refused, ex.Message);
             }
             catch (Exception ex)
             {

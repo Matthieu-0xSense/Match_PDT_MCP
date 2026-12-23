@@ -54,6 +54,22 @@ def _generated_version(files: list[str]) -> str | None:
     return None
 
 
+def _code_builder_errors(since: float) -> list[str]:
+    """Why code generation stopped; PDT's dialog only says that it did."""
+    path = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Hydac", "PDT", "Output",
+                        "CodeBuilderOutput", "PdtCodeBuilder.log")
+    try:
+        if os.path.getmtime(path) < since:
+            return []
+        with open(path, encoding="latin-1") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    # "failed" warnings name the object, the errors only the value.
+    return [" ".join(x.split()) for x in lines
+            if "\tERROR\t" in x or ("\tWARN\t" in x and "failed" in x)][-10:]
+
+
 def build(mode: str, timeout: int) -> str:
     global _cache
     if mode not in MODES:
@@ -116,5 +132,6 @@ def build(mode: str, timeout: int) -> str:
         if path and not os.path.normcase(os.path.abspath(path)).startswith(root):
             out.append(f"  Note: '{label}' is outside this project's folder.")
     if result["status"] != "ok":
-        out.append("Run validate_project to see validation errors.")
+        out += [f"  Code builder: {text}" for text in _code_builder_errors(start)]
+        out.append("Run validate_project too: some of PDT's warnings also stop code generation.")
     return "\n".join(out)

@@ -6,7 +6,6 @@ This server parses them into indexed lookup dicts and exposes query/modify tools
 
 import os
 import re
-import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -31,6 +30,7 @@ from parser import (
     delete_error_block as _delete_error_block,
     repair_error_blocks as _repair_error_blocks,
 )
+import edit_tools
 from formatters import fmt_can_id, fmt_message, fmt_signal
 
 mcp = FastMCP(
@@ -39,6 +39,7 @@ mcp = FastMCP(
         "Query CAN messages, signals, parameters, and ECU config "
         "from a HYDAC PDT .hdb project file. "
         "Also manage database variables (list, get, add, update, delete), "
+        "function blocks and pins, enumerations, CAN message edits, "
         "software versions and build settings, validate the project, and "
         "generate its code with PDT."
     ),
@@ -408,10 +409,8 @@ def add_db_variable(
 ) -> str:
     """Add a new variable to a database in the HDB project.
 
-    Creates a .hdb.bak backup before the first modification.
-    The variable is cloned from an existing variable of the same type to ensure
-    all internal PDT fields are correctly initialized.
-    Requires PDT_DIR environment variable.
+    Uses PDT's own variable factory, so it also works on an empty list. Create the
+    list with add_database_list if it does not exist yet.
 
     Args:
         database: Database name (e.g. 'NvMemSensors').
@@ -1202,74 +1201,6 @@ def list_can_buses() -> str:
 
 
 # ---------------------------------------------------------------------------
-# MCP Tools — Add CAN Signal to existing message
-# ---------------------------------------------------------------------------
-
-@mcp.tool()
-def add_can_signal(
-    message: str,
-    name: str,
-    start_bit: int,
-    size_bits: int,
-    unit: str = "[-]",
-    description: str = "new signal",
-) -> str:
-    """Add a new CAN signal to an existing message.
-
-    Args:
-        message: Name of the existing message (case-insensitive).
-        name: Signal name (e.g. 'hIndexSetpoint').
-        start_bit: Start bit position in the message.
-        size_bits: Signal width in bits.
-        unit: Engineering unit (default '[-]').
-        description: Signal description.
-    """
-    data = get_cache()
-    msg_data = data["messages_by_name"].get(message.lower())
-    if not msg_data:
-        return f"Message '{message}' not found."
-
-    msg_guid = msg_data["guid"]
-    dt_id = data.get("data_type_id", "")
-    ecu_dt_id = data.get("ecu_data_type_id", dt_id)
-    if not dt_id:
-        return "Cannot determine DataTypeId — no existing signals found."
-
-    sig_el = _build_signal_element(msg_guid, name, str(start_bit), str(size_bits),
-                                   dt_id, ecu_dt_id)
-    # Set unit in all layers
-    sdl = sig_el.find("SignalDefinitionLayer")
-    if sdl is not None:
-        u = sdl.find("Unit")
-        if u is not None:
-            u.text = unit
-        d = sdl.find("Description")
-        if d is not None:
-            d.text = description
-    for layer in ("EcuApplicationLayer", "ServiceToolDefinitionLayer"):
-        lyr = sig_el.find(layer)
-        if lyr is not None:
-            su = lyr.find("ScalingUnit")
-            if su is not None:
-                su.text = unit
-
-    try:
-        sig_root = read_xml_from_hdb("CanSignals.xml")
-    except Exception as e:
-        return f"Error reading CanSignals.xml: {e}"
-
-    sig_root.append(sig_el)
-
-    try:
-        write_xml_to_hdb("CanSignals.xml", sig_root)
-    except Exception as e:
-        return f"Error writing CanSignals.xml: {e}"
-
-    clear_cache()
-    return f"OK — Added signal '{name}' (bits [{start_bit}:{start_bit + size_bits - 1}], {unit}) to {message}."
-
-
-# ---------------------------------------------------------------------------
 # MCP Tools — Add CAN Message (high-level)
 # ---------------------------------------------------------------------------
 
@@ -1289,117 +1220,6 @@ def _get_bus_info(bus: int) -> dict:
             f"exists in project.dat. Use list_can_buses and pick a bus that is in the project."
         )
     return info
-
-
-def _sub(parent, tag, text=None):
-    """Add a sub-element with optional text content."""
-    el = ET.SubElement(parent, tag)
-    if text is not None:
-        el.text = str(text)
-    return el
-
-
-def _build_message_element(msg_guid, name, can_id, dlc, cycle_time, bus_id):
-    """Build a complete CanMessageDataObject element."""
-    msg = ET.Element("CanMessageDataObject")
-    _sub(msg, "Id", msg_guid)
-    _sub(msg, "BusId", bus_id)
-    _sub(msg, "Name", name)
-    _sub(msg, "CanId", can_id)
-    _sub(msg, "ByteOrder", "DataIntel")
-    _sub(msg, "MessageType", "Extended" if can_id > 0x7FF else "Standard")
-    _sub(msg, "Dlc", dlc)
-    _sub(msg, "DefaultByte", "255")
-    _sub(msg, "Description")
-    _sub(msg, "CycleTime", cycle_time)
-    _sub(msg, "StartOffsetTime", "0")
-    _sub(msg, "MinimumCycleTime", "10")
-    _sub(msg, "TimeOut", "0")
-    safety = _sub(msg, "Safety")
-    _sub(safety, "SendInverseMessage", "false")
-    _sub(safety, "DelayTimeInverseMessage", "0")
-    _sub(safety, "InverseMessageId", "0")
-    _sub(safety, "MaxSlotTimeInverseMessage", "0")
-    _sub(safety, "CheckSafetyCounter", "false")
-    _sub(msg, "ConsumerApplications")
-    _sub(msg, "IsMuxed", "false")
-    return msg
-
-
-def _build_ecu_link_element(msg_guid, direction, ecu_id, send_buffer, recv_buffer):
-    """Build a complete CanMessageEcuLinkDataObject element."""
-    link = ET.Element("CanMessageEcuLinkDataObject")
-    _sub(link, "VirtualEcuId", ecu_id)
-    _sub(link, "CanMessageId", msg_guid)
-    # The CanMessageEcuLinkUsage XML enum only accepts Receive,
-    # SendCyclically, SendEventBased — passing it the same string we got
-    # in the `direction` argument matches the validated set above.
-    # Older PDT versions may have accepted "None" here; current PDT
-    # (>=2.12) rejects the project on load if the value is not in the enum.
-    # The CSND/CRCV software block (stored in project.dat as .NET binary)
-    # is still NOT created by setting this — that requires reopening the
-    # message in PDT's Network tab so PDT can persist the block.
-    _sub(link, "Usage", direction)
-    buf = recv_buffer if direction == "Receive" else send_buffer
-    _sub(link, "BufferBlockObjectId", buf)
-    _sub(link, "CanBlockObjectId", "00000000-0000-0000-0000-000000000000")
-    return link
-
-
-def _build_signal_element(msg_guid, name, start_bit, size_bits, data_type_id,
-                          ecu_data_type_id=None):
-    """Build a complete CanSignalDataObject with all required sub-elements.
-
-    Args:
-        ecu_data_type_id: DataTypeId for EcuApplicationLayer and
-            ServiceToolDefinitionLayer.  Falls back to data_type_id when not
-            provided, which keeps backward-compatible behaviour.
-    """
-    ecu_dt = ecu_data_type_id or data_type_id
-
-    sig = ET.Element("CanSignalDataObject")
-    _sub(sig, "Id", str(uuid.uuid4()))
-    _sub(sig, "OwnerId", msg_guid)
-    _sub(sig, "StartBit", start_bit)
-    _sub(sig, "SizeBits", size_bits)
-    _sub(sig, "Name", name)
-
-    # SignalDefinitionLayer — all fields required by PDT
-    sdl = _sub(sig, "SignalDefinitionLayer")
-    _sub(sdl, "DataTypeId", data_type_id)
-    _sub(sdl, "Unit", "[-]")
-    _sub(sdl, "MinValue", "VAR_MIN")
-    _sub(sdl, "MaxValue", "VAR_MAX")
-    pv = _sub(sdl, "PredefinedValues")
-    for _ in range(4):
-        _sub(pv, "string")
-    _sub(sdl, "InitialValue", "0")
-    _sub(sdl, "DefaultValue", "0")
-    _sub(sdl, "ErrorRecordReaction", "ErrSigDflt")
-    _sub(sdl, "ReceiverAddress", "0")
-    _sub(sdl, "Description", "new signal")
-
-    # EcuApplicationLayer — all fields required by PDT
-    eal = _sub(sig, "EcuApplicationLayer")
-    _sub(eal, "DataTypeId", ecu_dt)
-    _sub(eal, "ScalingUnit", "[-]")
-    _sub(eal, "ScalingOffset", "0")
-    _sub(eal, "ScalingMultiplier", "1")
-    _sub(eal, "ScalingDivisor", "1")
-    pv2 = _sub(eal, "PredefinedValues")
-    for _ in range(4):
-        _sub(pv2, "string")
-    _sub(eal, "SignalEcuLinks")
-
-    # ServiceToolDefinitionLayer
-    stl = _sub(sig, "ServiceToolDefinitionLayer")
-    _sub(stl, "DataTypeId", ecu_dt)
-    _sub(stl, "ScalingUnit", "[-]")
-    _sub(stl, "ScalingOffset", "0")
-    _sub(stl, "ScalingMultiplier", "1")
-    _sub(stl, "ScalingDivisor", "1")
-
-    return sig
 
 
 @mcp.tool()
@@ -1695,6 +1515,9 @@ def reload_hdb() -> str:
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+
+edit_tools.register(mcp)
+
 
 if __name__ == "__main__":
     mcp.run()

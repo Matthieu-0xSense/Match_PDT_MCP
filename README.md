@@ -119,6 +119,11 @@ The same `.mcp.json` works for any MATCH project — just drop it in the project
 | Tool | Parameters | Description |
 |------|-----------|-------------|
 | `add_can_message` | `name`, `can_id`, `direction`, `dlc`, `cycle_time`, `signals`, `bus` | Add a complete CAN message with signals to a specific bus. Creates entries in `CanMessages.xml`, `CanMessageEcuLinks.xml`, and `CanSignals.xml`. Creates `.hdb.bak` backup before the first write. |
+| `add_can_signal` | `message`, `name`, `start_bit`, `size_bits`, `unit`, `description`, `data_type`, `app_data_type`, `offset`, `multiplier`, `divisor` | Add a signal. Refuses overlapping bits and bits beyond the DLC. `data_type` also takes a user enumeration. |
+| `update_can_message` | `name`, then any of `new_name`, `can_id`, `dlc`, `cycle_time`, `direction`, `description` | Change a message; its generated message block follows a rename. |
+| `update_can_signal` | `message`, `name`, `new_name`, plus the `add_can_signal` arguments | Change a signal. Only the arguments passed change. |
+| `delete_can_message` | `name` | Delete a message with its signals and message block. |
+| `delete_can_signal` | `message`, `name` | Delete a signal. |
 
 **`add_can_message` details:**
 - `name` (required): Message name, e.g. `"VcuSendTestData"`
@@ -151,7 +156,7 @@ This creates:
 
 **Message Block:** `add_can_message` runs through PDT's own services (dotnet-helper-v2), so the ECU link and the CSND/CRCV software block are created in the same save — no manual Usage toggle in PDT is needed any more. Signal widths map to data types the way the GUI does (1 bit → `TBOOLEAN`, ≤8 → `TUINT8`, ≤16 → `TUINT16`, else `TUINT32`; narrower widths keep the next type up with the requested `SizeBits`).
 
-Note that `add_can_signal` still writes `CanSignals.xml` directly with the project's default data type and `VAR_MAX` bounds, which PDT flags as a warning (PDT1205) for 8-bit signals; prefer passing all signals to `add_can_message`. In practice a DBC import in PDT covers most CAN definition work; these tools are for small additions.
+In practice a DBC import in PDT covers most CAN definition work; these tools are for small additions.
 
 **Visual walkthrough:**
 
@@ -163,6 +168,20 @@ The resulting message in the PDT:
 
 ![CAN message in PDT](img/PDT_CAN_message.png)
 
+### Block and Pin Tools (via dotnet-helper-v2)
+
+| Tool | Parameters | Description |
+|------|-----------|-------------|
+| `list_pins` | `pin`, `used_only`, `filter`, `ecu` | Pins with configuration and connected blocks. With `pin`: available configurations and parameters. |
+| `configure_pin` | `pin`, `configuration`, `parameters`, `symbol`, `description`, `initialization`, `safety_feature`, `ecu` | Configure a pin. Refuses a configuration that its connected block cannot use. |
+| `list_block_types` | `ecu` | Function block types the controller and MATCH version offer. |
+| `list_blocks` | `name`, `type`, `ecu` | Function blocks and their pins. With `name`: all parameters with range or allowed values. |
+| `add_block` | `type`, `name`, `pin`, `port`, `parameters`, `application`, `create_errors`, `ecu` | Create a block, optionally on a pin. By default also creates the block's standard errors, as PDT does. |
+| `update_block` | `name`, `parameters`, `new_name`, `pin`, `port`, `ecu` | Change parameters, name or pin (`pin=""` disconnects). |
+| `delete_block` | `name`, `ecu` | Delete a block with its errors and release its pins. |
+
+If an edit fails after it started changing the project, the helper is restarted so that the partial change is never saved; the next call then takes about 25 s longer.
+
 ### Database & ECU Tools (from XML + .dat via .NET helper)
 
 | Tool | Parameters | Description |
@@ -170,9 +189,12 @@ The resulting message in the PDT:
 | `list_databases` | *(none)* | List NvMem/RAM parameter databases with addresses and settings. |
 | `list_db_variables` | `database: str` | List all variables in a database (or all databases if empty) with type, default, range, unit. |
 | `get_db_variable` | `database: str`, `variable: str` | Get detailed info for a single variable including access levels and dataset values. |
-| `add_db_variable` | `database`, `name`, `type`, `default`, `min`, `max`, `unit`, `description` | Add a new variable to a database. Clones from an existing variable of the same type. Creates `.hdb.bak` backup. |
+| `add_db_variable` | `database`, `name`, `type`, `default`, `min`, `max`, `unit`, `description` | Add a new variable to a database. Also works on an empty list. |
 | `update_db_variable` | `database`, `variable`, `default`, `min`, `max`, `unit`, `description` | Update properties of an existing variable. Only provided fields are changed. |
 | `delete_db_variable` | `database: str`, `variable: str` | Remove a variable from a database. |
+| `add_database_list` | `name`, `type`, `application`, `ecu` | Create a database list (`DB_NVM_PAR` by default). |
+| `list_enumerations` | *(none)* | User enumerations with their values. |
+| `add_enumeration` | `name`, `values`, `description`, `value_descriptions` | Create a user enumeration (16-bit signed values). |
 | `get_ecu_config` | *(none)* | ECU app config: cycle time, watchdog, protocols, protocol parameters, project info. |
 
 ### Error Tools (from .dat via .NET helper — requires .NET SDK 8.0+ and HYDAC PDT)
@@ -310,7 +332,7 @@ Compares all XML files (element-level by ID/Name) and all .dat files (JSON deep-
 - **Pin name resolution** requires cross-referencing GUIDs through `project.dat`. The `dump project.dat` command now exposes pin data.
 - **Error GUID fields** (Fmi, DetectionMethod, MachineFunction, RestrictedMode) reference objects in `project.dat` and can't be resolved to names.
 - **Signal name duplicates** — many signals share the same name across different messages. Use the `message` parameter in `get_can_signal` to disambiguate.
-- **CAN Message Blocks** — created by `add_can_message` via PDT's `ICanMessageEcuLinkService.SetNewUsage`; no manual step in PDT. `add_can_signal` (XML-direct) cannot touch the block, which is fine for signals but means it never validates bit overlaps.
+- **CAN Message Blocks** — created by `add_can_message` via PDT's `ICanMessageEcuLinkService.SetNewUsage`; no manual step in PDT.
 
 ## Dependencies
 
